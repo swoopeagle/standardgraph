@@ -1,5 +1,13 @@
 # CONTEXT - StandardGraph
 
+## 2026-11-30 - pSEO gate (gtm-agent `pseo`): stopped, no pages built
+
+- **Per-standard pages fail on demand.** Autocomplete has the bare codes ("4.nf.a.1", "teks 4.3 e") but nothing for a code plus "common core"; bare-code queries are owned by the publishers and worksheet sites, and our only edge there is the crosswalk.
+- **Demand is at the system-pair level, and it is small:** "teks to common core alignment", "teks vs common core", "florida best standards vs common core", "virginia sol vs common core", "common core vs singapore math". Nothing for UK, Australia, IB, Cambridge, Indiana, Oklahoma. That is about four pages, so hand-write, no generator.
+- **Licence blocks the top one.** TEA requires written approval and a licence agreement for anyone outside Texas public schools to copy its materials (SBOE Proclamation 2024 publisher handbook, via search; the TEKS-as-administrative-code argument is the statute route, same counsel question as Poland). Florida, Virginia and Singapore terms not checked. The openly licensed systems (UK OGL, ACARA CC BY, Norway, Spain, France, Sweden) are the ones with no search demand.
+- **Accuracy:** 0 of 173,485 crosswalk rows are human-verified; tx->ccss has 712 unflagged of 1,110. A public alignment table needs a hand check of the rows it shows.
+- Data age is fine (verified 2026-05 to 2026-10). If one page gets written, it is "TEKS vs Common Core math" after a TEA permission answer, or Florida/Virginia after reading their terms.
+
 ## 2026-10-20 - world-coverage scan 3, harder countries (branch `harder-countries`, worktree ../standardgraph-harder)
 
 **Full table, licence quotes, counsel list, emails: `docs/world-coverage-scan-3.md`. Built into the copy `~/.standardgraph/common_core_harder.db` only (live DB untouched).**
