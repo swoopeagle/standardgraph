@@ -1,5 +1,15 @@
 # CONTEXT - StandardGraph
 
+## 2026-12-01 - state of release + tutor-readiness test (on `main`, nothing uploaded)
+
+**Full write-up: `docs/tutor-readiness-2026-12.md`. Probe: `scripts/tutor_readiness.py`.**
+- **Nothing left to merge.** `slim-db`, `more-countries`, `harder-countries` (and `world-coverage`, `crosswalk-quality`, `release-prep`) are all in `main`; `main` is 1.6.3. 132 tests pass on the release DB `~/.standardgraph/common_core_slim.db` (175,046 / 307 / 173,485; withheld and statute-route systems absent).
+- **Not published:** PyPI is still 1.6.1, HuggingFace has only the July `common_core.db`, latest tag `v1.6.1`. The repo is public, so `install.sh` on `main` has pointed at a missing `common_core_v2.db` (404) since 2026-10-20. The hosted endpoint returned HTTP 530 on 2026-12-01.
+- **Ian-only, in order:** HF upload of the slim file as `common_core_v2.db` -> PyPI 1.6.3 -> tag `v1.6.3` + registry -> bring the hosted endpoint back on the v2 file. Then local: make `common_core_harder.db` the pipeline DB and point Claude Desktop at the slim file. Six merged worktrees can be removed.
+- **Tutor test (5 kid rabbit holes x grades 3/6/HS, both MCPs):** every call under 100 ms warm, so speed is not the gap. Standards search is good when asked in curriculum words and the standard exists (0.63-0.84) and junk for kid phrasing (0.45-0.52); it never says "nothing here" and `get_progression` pads every grade. Before/after is maths only (CCSS 2,016 validated edges; NGSS heuristic on 72 of 208; C3 and CSTA none). OER has nothing below high school outside maths, and a merge bug in its `search_content` hides all science and social studies behind core results.
+- **Ranked gaps** are in the doc: six small fixes (OER merge bug, relevance floor, nearby grades, OER embedder default, CCSS ID spellings, C3 band edges), two medium (multi-system search, real NGSS progressions), one large (K-8 science and social-studies content).
+- **Crosswalks:** still 0 human-verified. Not on the tutor's main path (no case needed `map_standard`); matters only when progress is reported in a state or national system.
+
 ## 2026-11-30 - pSEO gate (gtm-agent `pseo`): stopped, no pages built
 
 - **Per-standard pages fail on demand.** Autocomplete has the bare codes ("4.nf.a.1", "teks 4.3 e") but nothing for a code plus "common core"; bare-code queries are owned by the publishers and worksheet sites, and our only edge there is the crosswalk.
