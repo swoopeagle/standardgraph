@@ -93,6 +93,9 @@ Scores are LLM-generated, not human-verified — treat 4–5 as reliable and 3 a
 - search_standards falls back to keyword FTS if Ollama is unavailable — install Ollama
   for richer semantic search.
 - search_standards queries one system at a time; call multiple times to compare curricula.
+- search_standards and get_progression always return their best matches, even weak ones.
+  Pass min_score=0.62 to get an empty result when the topic is not in the curriculum.
+- A single `grade` is an exact filter; pass a range like '1-5' to catch nearby grades.
 """
 
 
@@ -575,6 +578,28 @@ _HARD_CONF = 0.9
 _SOFT_CONF = 0.5
 
 
+_C3_BANDS = ["K-2", "3-5", "6-8", "9-12"]
+
+
+def _c3_band_neighbors(conn, sid: str) -> tuple[str | None, str | None]:
+    """(previous-band, next-band) standard for a C3 indicator, None where absent.
+
+    C3 writes each indicator once per grade band under the same number
+    (c3.D2.Civ.2.3-5 → c3.D2.Civ.2.6-8), so its progression is in the ID and
+    needs no stored edges.
+    """
+    stem, _, band = sid.rpartition(".")
+    if not sid.startswith("c3.") or band not in _C3_BANDS:
+        return None, None
+    i = _C3_BANDS.index(band)
+    out = []
+    for j in (i - 1, i + 1):
+        cand = f"{stem}.{_C3_BANDS[j]}" if 0 <= j < len(_C3_BANDS) else None
+        found = cand and conn.execute("SELECT 1 FROM standards WHERE id=?", (cand,)).fetchone()
+        out.append(cand if found else None)
+    return out[0], out[1]
+
+
 def _related(conn, sid: str, relationship: str, prefer_validated: bool):
     """Return (ids, source) for a standard's prerequisite/successor edges.
 
@@ -582,6 +607,8 @@ def _related(conn, sid: str, relationship: str, prefer_validated: bool):
     this standard, return those (source='llm_validated'); otherwise fall back to
     the grade-heuristic edges (source='grade_heuristic'). Falling back preserves
     non-empty prerequisite lists for standards the pilot never re-validated.
+    C3 has no stored edges; its neighbours come from the grade band in the ID
+    (source='c3_band_sequence').
     """
     # Release DBs store only prerequisite rows (successor rows are exact mirrors and were
     # dropped to save space); a successor of X is any Y with a prerequisite edge Y -> X.
@@ -602,6 +629,11 @@ def _related(conn, sid: str, relationship: str, prefer_validated: bool):
         f"SELECT {other} FROM standard_relationships "
         f"WHERE {col}=? AND relationship=? ORDER BY {other}",
         (sid, rel)).fetchall()]
+    if not allrows:
+        prev, nxt = _c3_band_neighbors(conn, sid)
+        hit = nxt if relationship == "successor" else prev
+        if hit:
+            return [hit], "c3_band_sequence"
     return allrows, "grade_heuristic"
 
 
@@ -725,6 +757,7 @@ def search_standards(
     grade: str | None = None,
     domain: str | None = None,
     limit: int = 5,
+    min_score: float = 0.0,
 ) -> str:
     """Find standards that match a natural language description of a concept or skill.
 
@@ -742,8 +775,14 @@ def search_standards(
     system: optional — a single curriculum code. Call multiple times to compare systems.
     subject: optional — 'mathematics', 'science', 'ela', 'social-studies', 'cs', 'arts', 'world-languages'.
     grade: optional filter — single grade '5', range '6-8', or 'HS'. Grade codes: K 1 2 3 4 5 6 7 8 HS.
+           A single grade is an exact match. Many frameworks teach a topic in some grades and
+           not others, so for a learner in grade 3 pass a window such as '1-5'.
     domain: optional keyword to restrict by domain name (e.g. 'geometry', 'algebra').
     limit: number of results (default 5, clamped to 1–50).
+    min_score: drop results below this relevance (default 0 = always return the top matches,
+           however weak). On the hub systems, real matches score about 0.62 or more and filler
+           about 0.60 or less; pass min_score=0.62 so an empty list means "this topic is not
+           in this curriculum at this grade". Ignored in keyword-fallback mode.
 
     Uses semantic similarity (requires Ollama) with automatic keyword FTS fallback when Ollama is unavailable.
     Returns standards ranked by relevance with scores (0–1).
@@ -788,7 +827,7 @@ def search_standards(
 
     results = []
     for score, sid in scored:
-        if len(results) >= limit:
+        if len(results) >= limit or score < min_score:
             break
         row = conn.execute(
             "SELECT * FROM standards WHERE id=?", (sid,)
@@ -851,6 +890,7 @@ def get_progression(
     system: str = "ccss",
     grade_start: int | str | None = None,
     grade_end: int | str | None = None,
+    min_score: float = 0.5,
 ) -> str:
     """Show how a math concept is introduced and built upon across grade levels.
 
@@ -863,8 +903,12 @@ def get_progression(
     grade_start / grade_end: optional bounds to narrow the range (e.g. 3 and 8). Accepts
              ints, grade codes ('K', 'HS'), or a single range string like '3-6' / '6 to 8'.
 
-    Returns the top matching standards per grade, ordered K through HS, showing how the
-    concept deepens over time.
+    min_score: drop standards below this relevance (default 0.5, which still lets weak
+             filler through so most grades show something). Pass 0.62 to keep only grades
+             where the concept is really taught; a grade with no stage then means "not here".
+
+    Returns the top matching standards per grade, ordered K through HS, each with its
+    relevance `score`, showing how the concept deepens over time.
     """
     system = system.strip().lower()
     g_start, g_end = _norm_grade_bounds(grade_start, grade_end)
@@ -904,7 +948,7 @@ def get_progression(
     # Collect top standards per grade, filtered by grade range
     by_grade: dict[str, list[dict]] = {}
     for score, sid in scored:
-        if score < 0.5:
+        if score < min_score:
             break
         row = conn.execute(
             "SELECT * FROM standards WHERE id=?", (sid,)
@@ -935,7 +979,7 @@ def get_progression(
         stds = sorted(by_grade[g], key=lambda x: -x["score"])[:3]
         stages.append({
             "grade":     g,
-            "standards": [{"id": s["id"], "text": s["text"]} for s in stds],
+            "standards": stds,
         })
 
     return json.dumps({
@@ -965,7 +1009,8 @@ def get_learning_path(
     raw grade-adjacency graph and includes genuine cross-domain dependencies.
 
     target: the standard to work toward — full ID 'CCSS.MATH.HSF.LE.A.1.b' or shortform.
-    system: curriculum system code (default 'ccss'; validated edges currently exist for CCSS math).
+    system: curriculum system code (default 'ccss'; validated edges currently exist for CCSS math.
+            For 'c3' the path is the same indicator in each earlier grade band).
     from_standard: optional — the standard the learner has already mastered. When given, the
                    path is pruned to the sub-sequence between that standard and the target.
     max_depth: max prerequisite levels to walk back (default 20; guards pathological depth).
@@ -993,6 +1038,14 @@ def get_learning_path(
             "WHERE source_id=? AND relationship='prerequisite' "
             "AND method='llm_validated' AND confidence_score >= ? ORDER BY id",
             (node, min_conf)).fetchall()
+        if not rows:
+            prev, _ = _c3_band_neighbors(conn, node)
+            if prev:
+                edge_meta[(node, prev)] = {
+                    "strength": "hard", "confidence": None,
+                    "why": "same C3 indicator in the previous grade band",
+                }
+                return [prev]
         out = []
         for p, conf, notes in rows:
             strength, why = _parse_prereq_note(notes)

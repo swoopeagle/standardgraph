@@ -439,8 +439,9 @@ for sid, hint_sys, hint in PREREQ_CASES:
 # Grade 3 NF.A.1 has no grade-2 prerequisites (fractions start at grade 3).
 # Check systemically: ccss should have many standards with successors.
 ccss_with_successors = _DB.execute(
-    "SELECT COUNT(DISTINCT source_id) FROM standard_relationships "
-    "WHERE relationship='successor' AND source_id LIKE 'CCSS.MATH%'"
+    # successors are the mirror of prerequisite rows (the release DB stores only those)
+    "SELECT COUNT(DISTINCT target_id) FROM standard_relationships "
+    "WHERE relationship='prerequisite' AND target_id LIKE 'CCSS.MATH%'"
 ).fetchone()[0]
 check("CCSS has ≥ 100 standards with successor relationships",
       ccss_with_successors >= 100, f"{ccss_with_successors} with successors")
