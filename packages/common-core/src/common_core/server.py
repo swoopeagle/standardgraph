@@ -92,7 +92,8 @@ Scores are LLM-generated, not human-verified — treat 4–5 as reliable and 3 a
   entirely (e.g. nz-moe ↔ sg-moe). map_standard uses these automatically when they exist.
 - search_standards falls back to keyword FTS if Ollama is unavailable — install Ollama
   for richer semantic search.
-- search_standards queries one system at a time; call multiple times to compare curricula.
+- search_standards takes one system or several ('ngss,csta'); with none it ranks across
+  the five subject hubs. Each result names its system.
 - search_standards and get_progression always return their best matches, even weak ones.
   Pass min_score=0.62 to get an empty result when the topic is not in the curriculum.
 - A single `grade` is an exact filter; pass a range like '1-5' to catch nearby grades.
@@ -542,7 +543,7 @@ def _fts_search(
         rows_by_id = {
             r["rowid"]: r
             for r in conn.execute(
-                f"SELECT rowid, id, grade, domain, standard_text"
+                f"SELECT rowid, id, system, grade, domain, standard_text"
                 f" FROM standards WHERE rowid IN ({placeholders}) {scope_sql}",
                 rowids + scope_args,
             ).fetchall()
@@ -563,6 +564,7 @@ def _fts_search(
             continue
         results.append({
             "id":            row["id"],
+            "system":        row["system"],
             "grade":         row["grade"],
             "domain":        row["domain"],
             "standard_text": row["standard_text"],
@@ -752,7 +754,7 @@ def lookup_standard(
 @mcp.tool()
 def search_standards(
     query: str,
-    system: str | None = None,
+    system: str | list[str] | None = None,
     subject: str | None = None,
     grade: str | None = None,
     domain: str | None = None,
@@ -766,13 +768,16 @@ def search_standards(
     Examples: "adding fractions with unlike denominators", "photosynthesis", "argumentative writing grade 8".
 
     Search scope is resolved in this order:
-      • system given  → search that one curriculum (e.g. 'ngss', 'sg-moe', 'de' = Delaware).
+      • system given  → search that one curriculum (e.g. 'ngss', 'sg-moe', 'de' = Delaware),
+        or several ranked together: 'ngss,csta' or ['ngss', 'csta'].
       • subject given → search that subject's canonical hub ('mathematics'→ccss, 'science'→ngss,
         'ela'→ccss-ela, 'social-studies'→c3, 'cs'→csta; 'arts'/'world-languages' search subject-wide).
       • neither       → rank across all five subject hubs, so a bare query is never limited to math.
 
     query: plain English description of the concept or skill.
-    system: optional — a single curriculum code. Call multiple times to compare systems.
+    system: optional — one curriculum code, or several ('ngss,csta,c3') to rank them in one
+           call; each result names its `system`. With a grade range and min_score this
+           answers "where does this topic sit, in any subject, near this grade" in one call.
     subject: optional — 'mathematics', 'science', 'ela', 'social-studies', 'cs', 'arts', 'world-languages'.
     grade: optional filter — single grade '5', range '6-8', or 'HS'. Grade codes: K 1 2 3 4 5 6 7 8 HS.
            A single grade is an exact match. Many frameworks teach a topic in some grades and
@@ -794,8 +799,12 @@ def search_standards(
     scope_system: str | None = None
     scope_systems: list[str] | None = None
     scope_subject: str | None = None
-    if system:
-        scope_system = system.strip().lower()
+    wanted = [p.strip().lower() for p in
+              (system if isinstance(system, list) else str(system or "").split(",")) if p.strip()]
+    if len(wanted) == 1:
+        scope_system = wanted[0]
+    elif wanted:
+        scope_systems = wanted
     elif subject:
         hub = SUBJECT_HUB.get(subject.lower())
         if hub:
@@ -847,6 +856,7 @@ def search_standards(
 
         results.append({
             "id":            std["id"],
+            "system":        std["system"],
             "grade":         std["grade"],
             "domain":        std["domain"],
             "standard_text": std["standard_text"],
@@ -892,7 +902,7 @@ def get_progression(
     grade_end: int | str | None = None,
     min_score: float = 0.5,
 ) -> str:
-    """Show how a math concept is introduced and built upon across grade levels.
+    """Show how a concept is introduced and built upon across grade levels (any subject).
 
     Use this when the user asks questions like "how does fractions develop from grade 3 to 6?"
     or "what's the full progression for proportional reasoning?" or "when is X introduced?"
@@ -1009,8 +1019,9 @@ def get_learning_path(
     raw grade-adjacency graph and includes genuine cross-domain dependencies.
 
     target: the standard to work toward — full ID 'CCSS.MATH.HSF.LE.A.1.b' or shortform.
-    system: curriculum system code (default 'ccss'; validated edges currently exist for CCSS math.
-            For 'c3' the path is the same indicator in each earlier grade band).
+    system: curriculum system code (default 'ccss'). Validated edges exist for CCSS math,
+            NGSS ('ngss') and CSTA ('csta'). For 'c3' the path is the same indicator in each
+            earlier grade band. Other systems return just the target.
     from_standard: optional — the standard the learner has already mastered. When given, the
                    path is pruned to the sub-sequence between that standard and the target.
     max_depth: max prerequisite levels to walk back (default 20; guards pathological depth).
